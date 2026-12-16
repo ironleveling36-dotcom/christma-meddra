@@ -1,0 +1,13 @@
+[
+  {"query": "shortness of breath", "expected": "Shortness of breath"},
+  {"query": "can't catch my breath", "expected": "Dyspnoea"},
+  {"query": "throwing up", "expected": "Vomiting"},
+  {"query": "feeling sick to my stomach", "expected": "Nausea"},
+  {"query": "fever", "expected": "Pyrexia"},
+  {"query": "loose stools", "expected": "Diarrhoea"},
+  {"query": "drug not working", "expected": "Drug ineffective"},
+  {"query": "dizzy", "expected": "Dizziness"},
+  {"query": "itchy skin", "expected": "Pruritus"},
+  {"query": "skin rash", "expected": "Rash"},
+  {"query": "head pain", "expected": "Headache"}
+]

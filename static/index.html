@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MedDRA Coding Assistant</title>
+<script>
+  // Apply saved theme before first paint (no flash).
+  try { document.documentElement.dataset.theme = localStorage.getItem('meddra_theme') || 'dark'; } catch (e) { document.documentElement.dataset.theme = 'dark'; }
+</script>
+<style>
+  :root {
+    --bg: #0e1117; --panel: #161b22; --panel2: #1c2230; --border: #2b3240;
+    --text: #e6edf3; --muted: #8b949e; --accent: #3b82f6; --accent2: #22c55e; --danger: #ef4444;
+  }
+  [data-theme="light"] {
+    --bg: #f6f8fa; --panel: #ffffff; --panel2: #f0f3f7; --border: #d0d7de;
+    --text: #1f2328; --muted: #656d76; --accent: #2563eb; --accent2: #16a34a; --danger: #dc2626;
+  }
+  [data-theme="purple"] {
+    --bg: #171029; --panel: #211a3d; --panel2: #2b2350; --border: #3e3170;
+    --text: #f1ebff; --muted: #a99bd1; --accent: #a855f7; --accent2: #e879f9; --danger: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+
+  /* ── Layout ───────────────────────────────────────────── */
+  .app { display: flex; gap: 18px; max-width: 1180px; margin: 0 auto; padding: 24px 16px 64px; align-items: flex-start; }
+  .main { flex: 1; min-width: 0; max-width: 900px; margin: 0 auto; }
+  .topbar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
+  .topbar .spacer { flex: 1; }
+  .btn { padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); cursor: pointer; font-size: .8rem; font-weight: 600; white-space: nowrap; }
+  .btn:hover { border-color: var(--accent); }
+  .btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+  .btn .count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--accent); color: #fff; font-size: .65rem; line-height: 16px; }
+
+  /* theme switch */
+  .theme-switch { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel2); }
+  .theme-btn { background: none; border: none; padding: 5px 9px; cursor: pointer; font-size: .85rem; line-height: 1; opacity: .55; }
+  .theme-btn + .theme-btn { border-left: 1px solid var(--border); }
+  .theme-btn:hover { opacity: 1; }
+  .theme-btn.active { opacity: 1; background: var(--accent); }
+
+  /* ── History sidebar (closed by default) ─────────────── */
+  .sidebar { display: none; width: 270px; flex-shrink: 0; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .sidebar.open { display: block; }
+  .side-hint { font-size: .7rem; color: var(--muted); margin: 0 2px 10px; }
+  .side-title { font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: 2px 2px 8px; }
+  .side-section { margin-bottom: 16px; }
+  .side-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .side-item { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 9px; border-radius: 8px; background: var(--panel2); border: 1px solid transparent; }
+  .side-item:hover { border-color: var(--border); }
+  .side-item .term { flex: 1; min-width: 0; background: none; border: none; color: var(--text); text-align: left; font-size: .85rem; cursor: pointer; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-item .term:hover { color: var(--accent); }
+  .side-item .meta { font-size: .65rem; color: var(--muted); min-width: 22px; text-align: right; }
+  .mini { background: none; border: 1px solid var(--border); color: var(--muted); border-radius: 5px; font-size: .7rem; padding: 2px 5px; cursor: pointer; line-height: 1.2; }
+  .mini:hover { color: var(--accent); border-color: var(--accent); }
+  .mini.done { color: var(--accent2); border-color: var(--accent2); }
+  .side-empty { font-size: .8rem; color: var(--muted); padding: 4px 2px; }
+  .copy-all { width: 100%; margin-bottom: 8px; }
+
+  /* ── Search ───────────────────────────────────────────── */
+  .signature { text-align: center; margin: 8px 0 14px; }
+  .name-wrap { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 4px 20px; }
+  .signature .name { position: relative; font-size: 1.3rem; font-weight: 800; background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; animation: glow-pulse 3.2s ease-in-out infinite; }
+  @keyframes glow-pulse { 0%, 100% { filter: drop-shadow(0 0 2px rgba(59,130,246,.35)); } 50% { filter: drop-shadow(0 0 9px rgba(34,197,94,.55)); } }
+  .signature .rule { width: 80px; height: 2px; margin: 6px auto 0; border-radius: 2px; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+  .cap-a { position: relative; display: inline-block; }
+  .cap-a svg { position: absolute; left: -.08em; top: -.46em; width: .98em; height: auto; transform: rotate(-14deg); filter: drop-shadow(0 2px 2px rgba(0,0,0,.35)); pointer-events: none; }
+  .ny { margin: 12px auto 0; display: inline-block; padding: 10px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
+  .ny-label { font-size: .65rem; letter-spacing: .24em; text-transform: uppercase; color: var(--muted); }
+  .ny-grid { display: flex; gap: 14px; justify-content: center; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .ny-grid div { min-width: 56px; }
+  .ny-grid b { display: block; font-size: 1.25rem; font-weight: 800; color: var(--accent); }
+  .ny-grid span { font-size: .6rem; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  .signature .role { color: var(--muted); font-size: .7rem; letter-spacing: .15em; text-transform: uppercase; margin-top: 4px; }
+  header { text-align: center; margin: 8px 0 6px; }
+  header h1 { margin: 0; font-size: 1.6rem; letter-spacing: -.01em; }
+  header p { color: var(--muted); margin: 4px 0 0; font-size: .9rem; }
+
+  .searchwrap { position: relative; margin: 14px 0 10px; }
+  .searchbar { display: flex; gap: 8px; }
+  .searchbar input { flex: 1; padding: 12px 14px; font-size: 1rem; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); outline: none; }
+  .searchbar input:focus { border-color: var(--accent); }
+  .searchbar button { padding: 0 18px; font-size: .95rem; font-weight: 600; border: none; border-radius: 10px; background: var(--accent); color: #fff; cursor: pointer; }
+  .searchbar button:disabled { opacity: .6; cursor: default; }
+  .suggest { position: absolute; left: 0; right: 0; top: 100%; margin-top: 4px; z-index: 20; display: none; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 4px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .suggest.open { display: block; }
+  .sug { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: .9rem; }
+  .sug .sug-meta { font-size: .7rem; color: var(--muted); white-space: nowrap; }
+  .sug.active, .sug:hover { background: var(--panel2); }
+  .sug-label { font-size: .65rem; color: var(--muted); padding: 4px 10px 2px; text-transform: uppercase; letter-spacing: .06em; }
+
+  .examples { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 14px; justify-content: center; }
+  .examples span { color: var(--muted); font-size: .8rem; align-self: center; }
+  .chip { background: var(--panel2); color: var(--text); border: 1px solid var(--border); padding: 4px 10px; border-radius: 999px; font-size: .8rem; cursor: pointer; }
+  .chip:hover { border-color: var(--accent); }
+
+  /* ── Tabs / AI indicator ──────────────────────────────── */
+  .tabs { display: flex; gap: 2px; margin: 20px 0 12px; border-bottom: 1px solid var(--border); align-items: center; flex-wrap: wrap; }
+  .tab-btn { padding: 10px 16px; font-size: .85rem; font-weight: 600; background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted); cursor: pointer; }
+  .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-btn:hover { color: var(--text); }
+  .ai-indicator { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 20px; font-size: .75rem; font-weight: 600; }
+  .ai-indicator .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .ai-indicator.live { background: rgba(34,197,94,.1); color: var(--accent2); border: 1px solid var(--accent2); }
+  .ai-indicator.live .dot { background: var(--accent2); box-shadow: 0 0 6px 1px var(--accent2); }
+  .ai-indicator.quota, .ai-indicator.failed { background: rgba(239,68,68,.1); color: var(--danger); border: 1px solid var(--danger); }
+  .ai-indicator.quota .dot, .ai-indicator.failed .dot { background: var(--danger); }
+  .ai-indicator.quota .dot { box-shadow: 0 0 6px 1px var(--danger); }
+  .ai-indicator.unchecked { background: rgba(139,148,158,.1); color: var(--muted); border: 1px solid var(--muted); }
+  .ai-indicator.unchecked .dot { background: var(--muted); }
+  .status { color: var(--muted); font-size: .85rem; margin: 12px 0; min-height: 1.2em; }
+
+  /* ── Result cards ─────────────────────────────────────── */
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 8px; display: flex; gap: 10px; align-items: flex-start; }
+  .rank { font-size: .7rem; color: var(--muted); min-width: 18px; padding-top: 1px; font-weight: 600; }
+  .card .body { flex: 1; min-width: 0; }
+  .llt { font-weight: 700; font-size: 1rem; color: var(--accent); line-height: 1.2; }
+  .llt .lbl { font-size: .55rem; font-weight: 700; color: #fff; background: var(--accent); padding: 1px 4px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
+  .ptline { font-size: .8rem; margin-top: 3px; color: var(--muted); }
+  .ptline b { color: var(--text); font-weight: 600; }
+  .soc { font-size: .75rem; margin-top: 2px; color: var(--muted); }
+  .soc b { color: var(--text); font-weight: 600; }
+  .tags { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px; }
+  .tag { font-size: .6rem; padding: 1px 5px; border-radius: 4px; background: var(--panel2); color: var(--muted); }
+  .tag.ime { background: var(--danger); color: #fff; font-weight: 600; }
+  .tag.ai-pick { background: var(--accent); color: #fff; }
+  .copy-buttons { display: flex; gap: 5px; margin-top: 6px; }
+  .copy { flex: 1; font-size: .7rem; padding: 3px 6px; border-radius: 5px; cursor: pointer; background: var(--panel2); color: var(--text); border: 1px solid var(--border); }
+  .copy:hover { border-color: var(--accent); }
+  .copy.done { border-color: var(--accent2); color: var(--accent2); }
+  .conf { text-align: center; min-width: 50px; font-weight: 700; font-size: .9rem; color: var(--accent2); }
+  .analyzing { text-align: center; padding: 20px; color: var(--muted); font-size: .9rem; }
+  .spinner { display: inline-block; width: 20px; height: 20px; border: 2px solid var(--muted); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; margin-right: 8px; vertical-align: middle; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+  footer { text-align: center; color: var(--muted); font-size: .75rem; margin-top: 20px; }
+  footer a { color: var(--accent); text-decoration: none; }
+
+  /* ── News (tab + popup) ───────────────────────────────── */
+  .news-sec { margin-bottom: 18px; }
+  .news-sec h3 { font-size: .8rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 0 0 4px; }
+  .news-item { padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .news-item:last-child { border-bottom: none; }
+  .news-item a { color: var(--text); font-weight: 600; font-size: .92rem; text-decoration: none; }
+  .news-item a:hover { color: var(--accent); text-decoration: underline; }
+  .news-meta { font-size: .7rem; color: var(--muted); margin-top: 3px; }
+  .news-sum { font-size: .8rem; color: var(--muted); margin-top: 4px; }
+  .news-tag { display: inline-block; font-size: .58rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; margin-right: 6px; vertical-align: middle; text-transform: uppercase; letter-spacing: .04em; }
+  .news-tag.safety { background: var(--danger); color: #fff; }
+  .news-tag.approval { background: var(--accent2); color: #fff; }
+  .news-tag.news { background: var(--panel2); color: var(--muted); border: 1px solid var(--border); }
+  .news-empty { padding: 16px 0; text-align: center; color: var(--muted); font-size: .85rem; }
+  .news-sub { font-size: .75rem; color: var(--muted); margin-bottom: 8px; }
+
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+  .modal-backdrop.open { display: flex; }
+  .modal { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; width: 100%; max-width: 580px; max-height: 82vh; display: flex; flex-direction: column; box-shadow: 0 20px 50px rgba(0,0,0,.35); }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .modal-head h2 { margin: 0; font-size: 1rem; }
+  .modal-head .sub { font-size: .72rem; color: var(--muted); margin-top: 2px; }
+  .modal-body { overflow-y: auto; padding: 8px 16px; }
+  .modal-foot { padding: 10px 16px; border-top: 1px solid var(--border); font-size: .72rem; color: var(--muted); }
+
+  /* ── Google side panel ────────────────────────────────── */
+  .gpanel { display: none; width: 290px; flex-shrink: 0; position: sticky; top: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .gpanel.open { display: block; }
+  .g-bar { display: flex; gap: 6px; }
+  .g-bar input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); outline: none; font-size: .9rem; }
+  .g-bar input:focus { border-color: var(--accent); }
+  .g-opts { display: flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--muted); margin: 10px 0 6px; cursor: pointer; }
+  .g-note, .g-status { font-size: .75rem; color: var(--muted); margin-top: 8px; }
+  .g-status.warn { color: var(--danger); }
+
+  /* ── Mobile ───────────────────────────────────────────── */
+  @media (max-width: 820px) {
+    .app { flex-direction: column; padding: 12px 12px 48px; gap: 8px; }
+    .sidebar, .gpanel { width: 100%; position: static; max-height: 60vh; }
+    .ai-indicator { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Shared search history (closed by default; opened by the History tab) -->
+  <aside class="sidebar" id="sidebar" aria-label="Search history">
+    <div class="side-hint">Shared by everyone who uses this site</div>
+    <div class="side-section">
+      <div class="side-title">🕘 Recent</div>
+      <button class="btn copy-all" id="copyRecent" type="button">📋 Copy recent terms</button>
+      <ul class="side-list" id="recentList"></ul>
+    </div>
+    <div class="side-section">
+      <div class="side-title">🔥 Most popular</div>
+      <ul class="side-list" id="topList"></ul>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <button class="btn" id="histToggle" type="button" aria-expanded="false">🕘 History <span class="count" id="histCount">0</span></button>
+      <span class="spacer"></span>
+      <div class="theme-switch" role="group" aria-label="Color theme">
+        <button class="theme-btn" data-theme="dark" type="button" title="Dark mode" aria-label="Dark mode">🌙</button>
+        <button class="theme-btn" data-theme="light" type="button" title="Light mode" aria-label="Light mode">☀️</button>
+        <button class="theme-btn" data-theme="purple" type="button" title="Purple mode" aria-label="Purple mode">💜</button>
+      </div>
+      <button class="btn" id="gBtn" type="button" aria-expanded="false">🌐 Google</button>
+      <button class="btn" id="newsBtn" type="button">📰 News</button>
+    </div>
+
+    <div class="signature">
+      <div class="name-wrap">
+        <span class="name"><span class="cap-a">A<svg viewBox="0 0 40 32" aria-hidden="true"><path d="M3 29 Q13 9 31 3 Q27 15 38 29 Z" fill="#d7262c"/><rect x="1" y="23" width="38" height="7" rx="3.5" fill="#ffffff"/><circle cx="31" cy="4" r="4.2" fill="#ffffff"/></svg></span>bishek</span>
+      </div>
+      <div class="rule"></div>
+      <div class="role">Pharmacovigilance</div>
+      <div class="ny">
+        <div class="ny-label" id="nyLabel">Countdown to New Year</div>
+        <div class="ny-grid">
+          <div><b id="nyD">--</b><span>days</span></div>
+          <div><b id="nyH">--</b><span>hours</span></div>
+          <div><b id="nyM">--</b><span>min</span></div>
+          <div><b id="nyS">--</b><span>sec</span></div>
+        </div>
+      </div>
+    </div>
+    <header>
+      <h1>🩺 MedDRA Coding</h1>
+      <p>Fast hybrid search: type a symptom, get MedDRA codes instantly.</p>
+    </header>
+
+    <div class="searchwrap">
+      <div class="searchbar">
+        <input id="q" type="text" placeholder="bleeding, tablet is hard, SOB, drug not working…" autocomplete="off" autofocus aria-autocomplete="list" aria-controls="suggest" />
+        <button id="go" type="button">Search</button>
+      </div>
+      <div class="suggest" id="suggest" role="listbox"></div>
+    </div>
+
+    <div class="examples">
+      <span>Try:</span>
+      <span class="chip">bleeding</span>
+      <span class="chip">tablet is hard</span>
+      <span class="chip">SOB</span>
+      <span class="chip">hedache</span>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="hybrid" type="button">🔍 Hybrid Search</button>
+      <button class="tab-btn" data-tab="ai" type="button">🤖 AI Analysis</button>
+      <button class="tab-btn" data-tab="news" type="button">📰 News</button>
+      <div class="ai-indicator unchecked" id="aiIndicator" title="Checking AI status…">
+        <span class="dot"></span>
+        <span id="aiIndicatorText">AI Checking</span>
+      </div>
+    </div>
+
+    <div class="tab-content active" id="tab-hybrid">
+      <div class="status" id="statusHybrid"></div>
+      <div id="resultsHybrid"></div>
+    </div>
+
+    <div class="tab-content" id="tab-ai">
+      <div class="status" id="statusAI"></div>
+      <div id="resultsAI"></div>
+    </div>
+
+    <div class="tab-content" id="tab-news">
+      <div class="news-sub" id="newsTabSub">Loading news…</div>
+      <div id="newsTabBody"></div>
+    </div>
+
+    <footer><a href="/credits">Credits</a> · <a href="/docs">API docs</a></footer>
+  </main>
+</div>
+
+<!-- Google side panel (closed by default). Google blocks being shown inside other sites,
+     so it opens a Google window next to this page. -->
+<aside class="gpanel" id="gpanel" aria-label="Google browser">
+  <div class="side-title">🌐 Google browser</div>
+  <div class="g-bar">
+    <input id="gAddr" type="text" placeholder="search Google…" autocomplete="off" />
+    <button class="btn primary" id="gGo" type="button">Go</button>
+  </div>
+  <label class="g-opts"><input type="checkbox" id="gAuto" /> Open Google automatically on every search</label>
+  <div class="g-note">Google does not allow its pages inside other websites, so results open in a Google window beside this page. The same window is reused for each search.</div>
+  <div class="g-status" id="gStatus"></div>
+</aside>
+
+<!-- News popup: opens on load and every 10 minutes -->
+<div class="modal-backdrop" id="newsModal" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="newsTitle">
+    <div class="modal-head">
+      <div>
+        <h2 id="newsTitle">📰 Latest news</h2>
+        <div class="sub" id="newsSub"></div>
+      </div>
+      <button class="btn" id="newsClose" type="button" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="newsBody"></div>
+    <div class="modal-foot">Refreshes every 10 minutes · sources: Google News, FDA RSS</div>
+  </div>
+</div>
+
+<script src="/static/christmas-flight.js" data-image="/static/santa.png"></script>
+<script>
+  const qEl = document.getElementById('q');
+  const goEl = document.getElementById('go');
+  const suggestEl = document.getElementById('suggest');
+  const sidebarEl = document.getElementById('sidebar');
+  const recentListEl = document.getElementById('recentList');
+  const topListEl = document.getElementById('topList');
+  const histCountEl = document.getElementById('histCount');
+  const aiIndicator = document.getElementById('aiIndicator');
+  const aiIndicatorText = document.getElementById('aiIndicatorText');
+  const newsModal = document.getElementById('newsModal');
+  const newsBody = document.getElementById('newsBody');
+  const newsSub = document.getElementById('newsSub');
+
+  // ── Utilities ───────────────────────────────────────────────
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, c =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function timeAgo(ms) {
+    const s = Math.floor((Date.now() - ms) / 1000);
+    if (s < 60) return 'now';
+    const m = Math.floor(s / 60);
+    if (m < 60) return m + 'm';
+    const h = Math.floor(m / 60);
+    if (h < 24) return h + 'h';
+    return Math.floor(h / 24) + 'd';
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) {}
+      ta.remove();
+      return ok;
+    }
+  }
+
+  function flash(btn, ok) {
+    const t = btn.textContent;
+    btn.textContent = ok ? '✅' : '❌';
+    btn.classList.add('done');
+    setTimeout(() => { btn.textContent = t; btn.classList.remove('done'); }, 800);
+  }
+
+  // ── Theme switch (dark / light / purple) ────────────────────
+  const THEMES = ['dark', 'light', 'purple'];
+  function applyTheme(t) {
+    if (!THEMES.includes(t)) t = 'dark';
+    document.documentElement.dataset.theme = t;
+    document.querySelectorAll('.theme-btn').forEach(b => b.classList.toggle('active', b.dataset.theme === t));
+    try { localStorage.setItem('meddra_theme', t); } catch (e) {}
+    window.christmasFlight?.setTone(t === 'light' ? 'light' : 'dark');
+  }
+  document.querySelectorAll('.theme-btn').forEach(b => b.addEventListener('click', () => applyTheme(b.dataset.theme)));
+  applyTheme(document.documentElement.dataset.theme);
+
+  // ── AI health indicator ─────────────────────────────────────
+  async function checkAIHealth() {
+    try {
+      const res = await fetch('/api/ai-health', { cache: 'no-store' });
+      const data = await res.json();
+
+      aiIndicator.classList.remove('live', 'quota', 'failed', 'unchecked');
+
+      if (!data.configured) {
+        aiIndicator.classList.add('failed');
+        aiIndicatorText.textContent = 'AI Not Configured';
+        aiIndicator.title = 'AI API key not set on server';
+      } else if (data.live) {
+        aiIndicator.classList.add('live');
+        aiIndicatorText.textContent = 'AI Live';
+        aiIndicator.title = 'AI API is working';
+      } else {
+        const detail = (data.detail || '').toLowerCase();
+        if (detail.includes('quota') || detail.includes('rate limit')) {
+          aiIndicator.classList.add('quota');
+          aiIndicatorText.textContent = 'Quota Exceeded';
+          aiIndicator.title = 'AI quota exhausted or rate limited';
+        } else if (detail.includes('invalid') || detail.includes('dead') || detail.includes('key')) {
+          aiIndicator.classList.add('failed');
+          aiIndicatorText.textContent = 'Key Invalid';
+          aiIndicator.title = 'AI API key is invalid or dead';
+        } else {
+          aiIndicator.classList.add('failed');
+          aiIndicatorText.textContent = 'AI Down';
+          aiIndicator.title = 'AI API is unavailable: ' + detail;
+        }
+      }
+    } catch (e) {
+      aiIndicator.classList.remove('live', 'quota', 'failed', 'unchecked');
+      aiIndicator.classList.add('failed');
+      aiIndicatorText.textContent = 'AI Unreachable';
+      aiIndicator.title = 'Could not reach server to check AI status';
+    }
+  }
+  checkAIHealth();
+  setInterval(checkAIHealth, 30000);
+
+  // ── Tab switching ───────────────────────────────────────────
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('tab-' + tab).classList.add('active');
+      if (tab === 'news') renderNewsTab();
+    });
+  });
+
+  // ── Shared search history (site-wide, from the server) ──────
+  let hist = { recent: [], popular: [], total: 0 };
+
+  async function loadHistory() {
+    try {
+      const res = await fetch('/api/history', { cache: 'no-store' });
+      if (!res.ok) return;
+      hist = await res.json();
+      renderSidebar();
+    } catch (e) {}
+  }
+
+  function histRow(h, mode) {
+    const meta = mode === 'top' ? `×${h.count}` : timeAgo(h.last);
+    return `<li class="side-item">
+      <button class="term" type="button" data-action="search" data-term="${esc(h.term)}" title="Search: ${esc(h.term)}">${esc(h.term)}</button>
+      <span class="meta">${meta}</span>
+      <button class="mini" type="button" data-action="copy" data-term="${esc(h.term)}" title="Copy term">📋</button>
+    </li>`;
+  }
+
+  function renderSidebar() {
+    recentListEl.innerHTML = hist.recent.length
+      ? hist.recent.map(h => histRow(h, 'recent')).join('')
+      : '<li class="side-empty">No searches yet.</li>';
+    topListEl.innerHTML = hist.popular.length
+      ? hist.popular.map(h => histRow(h, 'top')).join('')
+      : '<li class="side-empty">Nothing yet.</li>';
+    histCountEl.textContent = hist.total || 0;
+    document.getElementById('copyRecent').disabled = hist.recent.length === 0;
+  }
+
+  sidebarEl.addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    if (btn.dataset.action === 'search') {
+      qEl.value = btn.dataset.term;
+      search(btn.dataset.term);
+    } else if (btn.dataset.action === 'copy') {
+      flash(btn, await copyText(btn.dataset.term));
+    }
+  });
+
+  document.getElementById('copyRecent').addEventListener('click', async e => {
+    const terms = hist.recent.map(h => h.term).join('\n');
+    if (!terms) return;
+    flash(e.currentTarget, await copyText(terms));
+  });
+
+  // History tab: closed by default, opens on click
+  const histToggle = document.getElementById('histToggle');
+  histToggle.addEventListener('click', () => {
+    const open = sidebarEl.classList.toggle('open');
+    histToggle.setAttribute('aria-expanded', String(open));
+    if (open) loadHistory();
+  });
+  setInterval(() => { if (sidebarEl.classList.contains('open')) loadHistory(); }, 60000);
+
+  // ── Search suggestions (from the shared history) ────────────
+  let sugItems = [];
+  let sugIndex = -1;
+
+  function suggestPool() {
+    const seen = new Set();
+    const out = [];
+    for (const h of [...hist.recent, ...hist.popular]) {
+      const k = h.term.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); out.push(h); }
+    }
+    return out;
+  }
+
+  function showSuggest() {
+    const q = qEl.value.trim().toLowerCase();
+    const pool = suggestPool();
+    sugItems = (q ? pool.filter(h => h.term.toLowerCase().includes(q)) : pool).slice(0, 6);
+    sugIndex = -1;
+    if (!sugItems.length) { hideSuggest(); return; }
+    suggestEl.innerHTML =
+      `<div class="sug-label">${q ? 'From recent searches' : 'Recent'}</div>` +
+      sugItems.map((h, i) =>
+        `<div class="sug" role="option" data-i="${i}"><span>${esc(h.term)}</span><span class="sug-meta">×${h.count} · ${timeAgo(h.last)}</span></div>`
+      ).join('');
+    suggestEl.classList.add('open');
+  }
+
+  function hideSuggest() {
+    suggestEl.classList.remove('open');
+    sugIndex = -1;
+  }
+
+  function moveSug(d) {
+    const n = sugItems.length;
+    if (!n) return;
+    sugIndex = (sugIndex + d + n) % n;
+    suggestEl.querySelectorAll('.sug').forEach((el, i) => el.classList.toggle('active', i === sugIndex));
+  }
+
+  function pickSuggest(i) {
+    const item = sugItems[i];
+    if (!item) return;
+    qEl.value = item.term;
+    hideSuggest();
+    search(item.term);
+  }
+
+  suggestEl.addEventListener('mousedown', e => {
+    const el = e.target.closest('.sug');
+    if (!el) return;
+    e.preventDefault();
+    pickSuggest(Number(el.dataset.i));
+  });
+
+  qEl.addEventListener('focus', showSuggest);
+  qEl.addEventListener('input', showSuggest);
+  qEl.addEventListener('blur', () => setTimeout(hideSuggest, 120));
+  qEl.addEventListener('keydown', e => {
+    const open = suggestEl.classList.contains('open');
+    if (e.key === 'ArrowDown' && open) { e.preventDefault(); moveSug(1); }
+    else if (e.key === 'ArrowUp' && open) { e.preventDefault(); moveSug(-1); }
+    else if (e.key === 'Escape') { hideSuggest(); }
+    else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (open && sugIndex >= 0) pickSuggest(sugIndex);
+      else { hideSuggest(); search(qEl.value); }
+    }
+  });
+
+  // ── Search ──────────────────────────────────────────────────
+  async function search(text) {
+    text = (text || '').trim();
+    if (!text) return;
+    if (gAuto.checked) openGoogle(text); // first thing, so it stays inside the user's click
+    goEl.disabled = true;
+    hideSuggest();
+
+    document.querySelector('[data-tab="hybrid"]').click();
+    document.getElementById('statusHybrid').textContent = 'Searching…';
+    document.getElementById('resultsHybrid').innerHTML = '';
+    document.getElementById('statusAI').textContent = '';
+    document.getElementById('resultsAI').innerHTML = '';
+
+    try {
+      const hybridRes = await fetch('/api/code?q=' + encodeURIComponent(text) + '&top_k=20&ai=false');
+      if (!hybridRes.ok) throw new Error('HTTP ' + hybridRes.status);
+      const hybridData = await hybridRes.json();
+
+      loadHistory(); // server recorded this search; refresh the shared lists
+
+      if (!hybridData.results || hybridData.results.length === 0) {
+        document.getElementById('statusHybrid').textContent = 'No matches for "' + esc(hybridData.query) + '". Try rephrasing.';
+        goEl.disabled = false;
+        return;
+      }
+
+      document.getElementById('statusHybrid').textContent = hybridData.count + ' matches for "' + esc(hybridData.query) + '"';
+      drawResults(hybridData.results, 'resultsHybrid');
+      goEl.disabled = false;
+
+      document.getElementById('statusAI').innerHTML = '<span class="spinner"></span>Analyzing with AI…';
+      document.getElementById('resultsAI').innerHTML = '<div class="analyzing"><span class="spinner"></span>Processing results…</div>';
+
+      const aiRes = await fetch('/api/code?q=' + encodeURIComponent(text) + '&top_k=20&ai=true');
+      if (aiRes.ok) {
+        const aiData = await aiRes.json();
+        if (aiData.results && aiData.results.length > 0) {
+          document.getElementById('statusAI').textContent = aiData.count + ' AI re-ranked matches';
+          drawResults(aiData.results, 'resultsAI', true);
+        } else {
+          document.getElementById('statusAI').textContent = 'AI analysis: no matches found';
+          document.getElementById('resultsAI').innerHTML = '';
+        }
+      } else {
+        document.getElementById('statusAI').textContent = 'AI analysis unavailable';
+        document.getElementById('resultsAI').innerHTML = '';
+      }
+    } catch (e) {
+      document.getElementById('statusHybrid').textContent = 'Error: ' + e.message;
+      goEl.disabled = false;
+    }
+  }
+
+  function drawResults(results, containerId, showAIPick = false) {
+    const container = document.getElementById(containerId);
+    container.innerHTML = results.map((r, i) => `
+      <div class="card">
+        <div class="rank">#${i + 1}</div>
+        <div class="body">
+          <div class="llt"><span class="lbl">${esc(r.level)}</span>${esc(r.term)}</div>
+          ${r.pt && r.pt.toLowerCase() !== r.term.toLowerCase() ? `<div class="ptline">↳ PT: <b>${esc(r.pt)}</b></div>` : ''}
+          ${r.soc ? `<div class="soc">SOC: <b>${esc(r.soc)}</b></div>` : ''}
+          <div class="tags">
+            ${r.is_ime ? '<span class="tag ime">⚠️ IME</span>' : ''}
+            ${showAIPick && r.ai_pick ? '<span class="tag ai-pick">🤖 Pick</span>' : ''}
+          </div>
+          <div class="copy-buttons">
+            <button class="copy" data-copy="${esc(r.term)}">📋 LLT</button>
+            ${r.pt && r.pt !== r.term ? `<button class="copy" data-copy="${esc(r.pt)}">📋 PT</button>` : ''}
+          </div>
+        </div>
+        <div class="conf">${r.confidence}%</div>
+      </div>
+    `).join('');
+
+    container.querySelectorAll('.copy').forEach(btn => btn.addEventListener('click', async () => {
+      flash(btn, await copyText(btn.dataset.copy));
+    }));
+  }
+
+  goEl.addEventListener('click', () => search(qEl.value));
+  document.querySelectorAll('.chip').forEach(c =>
+    c.addEventListener('click', () => search(c.textContent)));
+
+  // ── News: tab + popup, refreshed every 10 minutes ───────────
+  const NEWS_EVERY = 10 * 60 * 1000;
+  const NEWS_SECTIONS = [
+    ['global', '🌍 Global news'],
+    ['india', '🇮🇳 India news'],
+    ['drug', '💊 Drug safety (FDA)'],
+  ];
+  let newsData = null;
+
+  async function fetchNews() {
+    try {
+      const res = await fetch('/api/news?limit=10', { cache: 'no-store' });
+      return res.ok ? await res.json() : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function newsRow(n) {
+    const tag = ['safety', 'approval'].includes(n.tag) ? n.tag : 'news';
+    const label = tag === 'safety' ? 'Safety' : tag === 'approval' ? 'Approval' : 'News';
+    const link = /^https:\/\//.test(n.link) ? n.link : '#';
+    const date = n.published
+      ? new Date(n.published).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+      : '';
+    return `<div class="news-item">
+      <div><span class="news-tag ${tag}">${label}</span><a href="${esc(link)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a></div>
+      <div class="news-meta">${esc(n.source)}${date ? ' · ' + esc(date) : ''}</div>
+      ${n.summary ? `<div class="news-sum">${esc(n.summary)}</div>` : ''}
+    </div>`;
+  }
+
+  function newsCount(data) {
+    const secs = (data && data.sections) || {};
+    return NEWS_SECTIONS.reduce((n, [k]) => n + ((secs[k] || []).length), 0);
+  }
+
+  function newsHtml(data) {
+    if (!data) return '<div class="news-empty">Couldn\'t load news right now. Try again in a moment.</div>';
+    if (!newsCount(data)) return '<div class="news-empty">No news right now. Check back later.</div>';
+    const secs = data.sections || {};
+    return NEWS_SECTIONS.map(([k, label]) => {
+      const items = secs[k] || [];
+      return `<div class="news-sec"><h3>${label}</h3>${
+        items.length ? items.map(newsRow).join('') : '<div class="news-empty">Nothing right now.</div>'
+      }</div>`;
+    }).join('');
+  }
+
+  function stampText(data) {
+    if (!data || !data.fetched_at) return '';
+    return new Date(data.fetched_at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderNewsTab() {
+    document.getElementById('newsTabBody').innerHTML = newsHtml(newsData);
+    const t = stampText(newsData);
+    document.getElementById('newsTabSub').textContent = t
+      ? `Updated ${t} · refreshes every 10 minutes`
+      : 'Refreshes every 10 minutes';
+  }
+
+  function showNewsPopup() {
+    newsBody.innerHTML = newsHtml(newsData);
+    const t = stampText(newsData);
+    newsSub.textContent = t ? `Updated ${t} · refreshes every 10 minutes` : 'Refreshes every 10 minutes';
+    newsModal.classList.add('open');
+    newsModal.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeNewsPopup() {
+    newsModal.classList.remove('open');
+    newsModal.setAttribute('aria-hidden', 'true');
+  }
+
+  async function newsTick({ popup }) {
+    const data = await fetchNews();
+    if (data) newsData = data;
+    renderNewsTab();
+    if (popup && newsCount(newsData)) showNewsPopup();
+  }
+
+  document.getElementById('newsBtn').addEventListener('click', async () => {
+    newsBody.innerHTML = '<div class="analyzing"><span class="spinner"></span>Loading news…</div>';
+    newsModal.classList.add('open');
+    newsModal.setAttribute('aria-hidden', 'false');
+    await newsTick({ popup: true });
+  });
+
+  document.getElementById('newsClose').addEventListener('click', closeNewsPopup);
+  newsModal.addEventListener('click', e => { if (e.target === newsModal) closeNewsPopup(); });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && newsModal.classList.contains('open')) closeNewsPopup();
+  });
+
+  // ── Google side panel: real google.com window, reused per search ──
+  const GOOGLE_SUFFIX = ' medical'; // added to every query; set to '' to search the raw term
+  const gpanel = document.getElementById('gpanel');
+  const gAddr = document.getElementById('gAddr');
+  const gAuto = document.getElementById('gAuto');
+  const gStatus = document.getElementById('gStatus');
+  const gBtn = document.getElementById('gBtn');
+  const G_WINDOW_NAME = 'meddra_google_window';
+
+  try { gAuto.checked = localStorage.getItem('meddra_google_auto') !== '0'; } catch (e) { gAuto.checked = true; }
+  gAuto.addEventListener('change', () => {
+    try { localStorage.setItem('meddra_google_auto', gAuto.checked ? '1' : '0'); } catch (e) {}
+  });
+
+  gBtn.addEventListener('click', () => {
+    const open = gpanel.classList.toggle('open');
+    gBtn.setAttribute('aria-expanded', String(open));
+  });
+
+  // Must be called synchronously inside a user click/keypress, or browsers block the window.
+  function openGoogle(text) {
+    const q = String(text || '').trim();
+    if (!q) return;
+    gAddr.value = q;
+    const url = 'https://www.google.com/search?q=' + encodeURIComponent(q + GOOGLE_SUFFIX);
+    const win = window.open(url, G_WINDOW_NAME);
+    gStatus.classList.toggle('warn', !win);
+    gStatus.textContent = win
+      ? `Google opened for "${q}"`
+      : 'Popup blocked. Allow popups for this site, then press Go.';
+  }
+
+  document.getElementById('gGo').addEventListener('click', () => openGoogle(gAddr.value));
+  gAddr.addEventListener('keydown', e => { if (e.key === 'Enter') openGoogle(gAddr.value); });
+
+  // ── Init ────────────────────────────────────────────────────
+  loadHistory();
+  setTimeout(() => newsTick({ popup: true }), 1000);
+  setInterval(() => newsTick({ popup: true }), NEWS_EVERY);
+
+  // ── New Year countdown to the next 1 January, local time ──
+  (function nyCountdown() {
+    const $ = id => document.getElementById(id);
+    const pad = n => String(n).padStart(2, '0');
+    function tick() {
+      const now = new Date();
+      const target = new Date(now.getFullYear() + 1, 0, 1);
+      const total = Math.max(0, Math.floor((target - now) / 1000));
+      $('nyLabel').textContent = `Countdown to New Year ${target.getFullYear()}`;
+      $('nyD').textContent = Math.floor(total / 86400);
+      $('nyH').textContent = pad(Math.floor((total % 86400) / 3600));
+      $('nyM').textContent = pad(Math.floor((total % 3600) / 60));
+      $('nyS').textContent = pad(total % 60);
+    }
+    tick();
+    setInterval(tick, 1000);
+  })();
+</script>
+</body>
+</html>
